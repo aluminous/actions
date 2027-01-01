@@ -6,7 +6,7 @@ GitHub Actions workflows that my repositories share.
 | --- | --- |
 | [`android-release.yml`](.github/workflows/android-release.yml) | Signs an Android app and rolls it out to its internal testers on Google Play |
 
-Use them by the tag `v1`. It moves along with changes that need nothing new from the repositories that use it; anything else gets a new number.
+Use them by a full commit SHA, with the version beside it as a comment. A tag can be moved, and these workflows handle signing keys. The [tags](https://github.com/aluminous/actions/tags) say which commit a version is.
 
 ## Android release
 
@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # for signing in to Google
-    uses: aluminous/actions/.github/workflows/android-release.yml@v1
+    uses: aluminous/actions/.github/workflows/android-release.yml@72ac2ff390e7deb21375711502b022f58fa0a27a # v1
     with:
       package: com.example.app
       keystore: release/keys/upload.p12
@@ -106,10 +106,6 @@ As long as Google counts the app itself as a draft, it takes only drafts from ou
 
 ## Change something here
 
-`android/test_sign.sh` and `python3 -m unittest test_play`, run in `android`, test the scripts. After a merge that changes nothing for the apps, move the tag:
+`android/test_sign.sh` and `python3 -m unittest test_play`, run in `android`, test the scripts. After a merge, give the commit a new tag, `v1.1` for example, or `v2` if the apps have to change something for it. Never move a tag.
 
-```sh
-git tag -f v1 && git push -f origin v1
-```
-
-Every app's next release then uses it, with access to its keys. So nobody else should be able to push here.
+Each app gets the change once its own workflow names the new commit. So a change here reaches no app's keys by itself.
