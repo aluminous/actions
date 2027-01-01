@@ -96,7 +96,7 @@ With `git-secret`, `gawk` and GnuPG 2.4 or later installed. Without `gawk`, git-
    ```
 
    Then set two variables in the environment `play`, neither of them a secret: `PLAY_IDENTITY_PROVIDER` (`projects/NUMBER/locations/global/workloadIdentityPools/POOL/providers/PROVIDER`) and `PLAY_SERVICE_ACCOUNT` (the account's address).
-4. **Play Console.** Create the app and upload its first bundle by hand. Invite the service account as a user that may release this one app to testing tracks, and nothing else.
+4. **Play Console.** Create the app and upload its first bundle by hand. Invite the service account as a user that may release apps to testing tracks. One account can serve several apps: give it that right for the whole developer account, and repeat step 3 for each repository.
 
 As long as Google counts the app itself as a draft, it takes only drafts from outside. `publish` then leaves one, to be rolled out by hand, and says so on the run's page.
 
