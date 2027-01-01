@@ -1,0 +1,160 @@
+# Signs an Android app with keys from git-secret and rolls it out to its internal testers on Google Play.
+# An app calls this after its own build job; see "Android release" in the README for what the app's repository needs.
+#
+# The jobs are apart on purpose: the app's build runs code from many dependencies and sees no key, "sign" has the keys and builds nothing,
+# and "publish" has no key at all, as Google recognizes it by the repository and environment it runs in.
+name: Android release
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The app's package name on Google Play
+        type: string
+        required: true
+      artifact:
+        description: The artifact with the unsigned files, one .aab and any number of .apk, all at its top
+        type: string
+        default: unsigned
+      keystore:
+        description: Path of the keystore in the app's repository, without .secret
+        type: string
+        required: true
+      password-file:
+        description: Path of the file with the line STORE_PASSWORD=..., without .secret
+        type: string
+        required: true
+      upload-alias:
+        description: The keystore's name for the upload key, which signs the .aab
+        type: string
+        default: upload
+      upload-certificate:
+        description: SHA-256 of the upload certificate, as Play Console shows it under App signing. Any other key is refused
+        type: string
+        required: true
+      app-alias:
+        description: The keystore's name for the app signing key, which signs each .apk. Only if there are any
+        type: string
+        default: ''
+      app-certificate:
+        description: SHA-256 of the app signing certificate. Only if there are .apk files
+        type: string
+        default: ''
+      release-notes:
+        description: Path of a text file in the app's repository that says what is new, at most 500 characters
+        type: string
+        default: ''
+      keep-signed-days:
+        description: How long the artifact "signed" is kept
+        type: number
+        default: 1
+    secrets:
+      CI_GPG_PRIVATE_KEY:
+        description: The GPG key that git-secret encrypted the keystore for. Belongs in the app's environment "release"
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # named, so that a failure inside a pipe counts
+
+jobs:
+  sign:
+    name: Sign
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: release # of the app's repository: holds CI_GPG_PRIVATE_KEY, only for main
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out this workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .release-scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.artifact }}
+          path: .release-files
+      # without gawk, git-secret fails in ways that are easily missed
+      - name: Install git-secret
+        run: sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends git-secret gawk
+      - name: Reveal the keys
+        env:
+          CI_GPG_PRIVATE_KEY: ${{ secrets.CI_GPG_PRIVATE_KEY }}
+        run: |
+          [ -n "$CI_GPG_PRIVATE_KEY" ] || { echo '::error::The environment "release" has no secret CI_GPG_PRIVATE_KEY'; exit 1; }
+          printf '%s\n' "$CI_GPG_PRIVATE_KEY" | gpg --batch --yes --pinentry-mode loopback --import
+          (umask 077; git secret reveal)
+      - name: Sign
+        env:
+          KEYSTORE: ${{ inputs.keystore }}
+          PASSWORD_FILE: ${{ inputs.password-file }}
+          UPLOAD_ALIAS: ${{ inputs.upload-alias }}
+          UPLOAD_CERTIFICATE: ${{ inputs.upload-certificate }}
+          APP_ALIAS: ${{ inputs.app-alias }}
+          APP_CERTIFICATE: ${{ inputs.app-certificate }}
+        run: |
+          shopt -s nullglob
+          bundles=(.release-files/*.aab)
+          [ ${#bundles[@]} = 1 ] || { echo "::error::The artifact must have one .aab at its top, and has ${#bundles[@]}"; exit 1; }
+          .release-scripts/android/sign.sh "${bundles[@]}" .release-files/*.apk | tee signed.txt
+          (echo '```'; cat signed.txt; echo '```') >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed
+          path: .release-files/*-signed.*
+          include-hidden-files: true # the folder's name begins with a dot
+          if-no-files-found: error
+          retention-days: ${{ inputs.keep-signed-days }}
+
+  publish:
+    name: Publish to internal testers
+    needs: sign
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: play # of the app's repository: the only place that Google lets in, and only for main
+    permissions:
+      contents: read
+      id-token: write # says to Google which job this is. There is no key
+    steps:
+      - name: Check out the app
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check out this workflow's scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .release-scripts
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed
+          path: .release-files
+      - name: Sign in to Google
+        id: google
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: ${{ vars.PLAY_IDENTITY_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          access_token_lifetime: 900s
+          create_credentials_file: false
+      - name: Roll out to the internal testers
+        env:
+          PLAY_TOKEN: ${{ steps.google.outputs.access_token }}
+          PACKAGE: ${{ inputs.package }}
+          NOTES: ${{ inputs.release-notes }}
+        run: .release-scripts/android/play.py "$PACKAGE" .release-files/*-signed.aab ${NOTES:+"$NOTES"} | tee -a "$GITHUB_STEP_SUMMARY"
