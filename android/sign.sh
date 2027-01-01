@@ -16,7 +16,7 @@ plain() { tr -d ': ' | tr 'A-F' 'a-f'; }
 digests() { sed -n 's/^.*SHA256: *//p' | plain | sort -u; }
 
 [ $# -gt 0 ] || die "usage: sign.sh FILE.aab|FILE.apk ..."
-[ -s "${KEYSTORE:?}" ] && [ -s "${PASSWORD_FILE:?}" ] || die "the keys are not there. Run: git secret reveal"
+[[ -s ${KEYSTORE:?} && -s ${PASSWORD_FILE:?} ]] || die "the keys are not there. Run: git secret reveal"
 STORE_PASSWORD=$(sed -n 's/^STORE_PASSWORD=//p' "$PASSWORD_FILE")
 [ -n "$STORE_PASSWORD" ] || die "no STORE_PASSWORD in $PASSWORD_FILE"
 export STORE_PASSWORD # the tools read it from the environment, so it is in no command's arguments

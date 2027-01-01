@@ -40,7 +40,7 @@ expect() {
   failed=1
 }
 expect "signs both kinds" ok "$here/sign.sh" app.aab app.apk
-[ -f app-signed.aab ] && [ -f app-signed.apk ] || { echo "FAILED: no signed files"; failed=1; }
+[[ -f app-signed.aab && -f app-signed.apk ]] || { echo "FAILED: no signed files"; failed=1; }
 cp app-signed.aab twice.aab
 expect "refuses a signed bundle" "already signed" "$here/sign.sh" twice.aab
 expect "refuses a wrong password" "does not open" env PASSWORD_FILE=wrong.env "$here/sign.sh" app.aab
